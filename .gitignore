@@ -1,0 +1,11 @@
+*.o
+*.so
+*.bc
+*.a
+results/
+regression.diffs
+regression.out
+tmp_check/
+log/
+__pycache__/
+*.pyc

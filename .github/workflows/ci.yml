@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-postgres:
+    name: PostgreSQL ${{ matrix.pg_version }} (${{ matrix.simd_label }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        pg_version: [15, 16, 17]
+        include:
+          - pg_version: 17
+            optflags: "-O3 -mavx2 -mfma -mpopcnt"
+            simd_label: "AVX2+FMA+POPCNT"
+          - pg_version: 16
+            optflags: "-O3 -mavx2 -mfma -mpopcnt"
+            simd_label: "AVX2+FMA+POPCNT"
+          - pg_version: 15
+            optflags: "-O3"
+            simd_label: "Portable C"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install PostgreSQL ${{ matrix.pg_version }}, dev headers, and pgvector
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends curl ca-certificates gnupg lsb-release build-essential
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc --fail \
+            https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" \
+            | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            postgresql-${{ matrix.pg_version }} \
+            postgresql-server-dev-${{ matrix.pg_version }} \
+            postgresql-${{ matrix.pg_version }}-pgvector
+
+      - name: Build and install pg_maxsim
+        run: |
+          make PG_CONFIG=/usr/lib/postgresql/${{ matrix.pg_version }}/bin/pg_config \
+               OPTFLAGS="${{ matrix.optflags }}" -j"$(nproc)"
+          sudo make PG_CONFIG=/usr/lib/postgresql/${{ matrix.pg_version }}/bin/pg_config \
+               OPTFLAGS="${{ matrix.optflags }}" install
+
+      - name: Start PostgreSQL ${{ matrix.pg_version }} and create test database
+        run: |
+          sudo pg_ctlcluster ${{ matrix.pg_version }} main start
+          sudo -u postgres createuser --superuser "$USER"
+          createdb pg_maxsim_test
+
+      - name: Run SQL regression tests
+        run: |
+          psql -d pg_maxsim_test -v ON_ERROR_STOP=1 -f tests/sql/pg_maxsim.sql
+
+      - name: Run Python + pgvector parity & HNSW integration tests
+        run: |
+          python3 -m pip install --quiet "psycopg[binary]" numpy
+          PG_DSN="dbname=pg_maxsim_test" python3 tests/test_pg_maxsim.py
+
+  docker-build:
+    name: Docker Image Build (PG 17 + pgvector + pg_maxsim)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build Docker image
+        run: docker build -t pg_maxsim:ci .

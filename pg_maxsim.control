@@ -1,0 +1,5 @@
+# pg_maxsim extension
+comment = 'SIMD-accelerated multi-vector late-interaction (MaxSim, 1-bit Hamming, localization, MUVERA) for PostgreSQL'
+default_version = '0.1.0'
+module_pathname = '$libdir/pg_maxsim'
+relocatable = true

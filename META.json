@@ -1,0 +1,54 @@
+{
+  "name": "pg_maxsim",
+  "abstract": "SIMD-accelerated multi-vector late-interaction (MaxSim), 1-bit Hamming filtering, weighted spherical noise-floor scoring, argmax localization, and MUVERA FDE encoding for PostgreSQL",
+  "description": "A pure-C companion extension to pgvector for ColBERT, ColPali, ColQwen, and OmniEVIE multi-vector retrieval. Provides a compact packed multivec type (int8 + 1-bit sign bitmaps), AVX2/FMA/NEON/POPCNT MaxSim kernels, weighted spherical noise-floor scoring, per-token argmax evidence localization, and stateless MUVERA Fixed-Dimensional Encoding.",
+  "version": "0.1.0",
+  "maintainer": [
+    "Armin Khayyer <armin.khayyer@gmail.com>"
+  ],
+  "license": "apache_2_0",
+  "prereqs": {
+    "runtime": {
+      "requires": {
+        "PostgreSQL": "14.0.0"
+      }
+    }
+  },
+  "provides": {
+    "pg_maxsim": {
+      "abstract": "SIMD-accelerated multi-vector MaxSim, localization, and MUVERA for PostgreSQL",
+      "file": "sql/pg_maxsim--0.1.0.sql",
+      "docfile": "README.md",
+      "version": "0.1.0"
+    }
+  },
+  "resources": {
+    "homepage": "https://github.com/arminkhayyer/pg_maxsim",
+    "bugtracker": {
+      "web": "https://github.com/arminkhayyer/pg_maxsim/issues"
+    },
+    "repository": {
+      "url": "https://github.com/arminkhayyer/pg_maxsim.git",
+      "web": "https://github.com/arminkhayyer/pg_maxsim",
+      "type": "git"
+    }
+  },
+  "generated_by": "Armin Khayyer",
+  "meta-spec": {
+    "version": "1.0.0",
+    "url": "https://pgxn.org/meta/spec.txt"
+  },
+  "tags": [
+    "vector",
+    "pgvector",
+    "multivector",
+    "maxsim",
+    "colbert",
+    "colpali",
+    "omnievie",
+    "muvera",
+    "late-interaction",
+    "rag",
+    "simd"
+  ]
+}

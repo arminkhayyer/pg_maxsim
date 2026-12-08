@@ -87,7 +87,7 @@ def build_three_stage_query(
     """
     where_clause = f"WHERE {where_sql}" if where_sql.strip() else ""
     return f"""
-    WITH q_mv AS (
+    WITH q_mv AS MATERIALIZED (
         SELECT multivec_from_int8(%s, %s) AS q
     ),
     s1 AS (
@@ -95,6 +95,67 @@ def build_three_stage_query(
         FROM {table}
         {where_clause}
         ORDER BY {mean_col} <#> %s::vector
+        LIMIT {int(n1)}
+    ),
+    s2 AS (
+        SELECT s1.{id_col}, s1.{mvec_col}
+        FROM s1, q_mv
+        ORDER BY s1.{mvec_col} <~> q_mv.q
+        LIMIT {int(n2)}
+    )
+    SELECT
+        s2.{id_col},
+        loc.score,
+        loc.matched_centroids,
+        loc.token_sims,
+        loc.token_contribs
+    FROM s2,
+         LATERAL maxsim_localize(
+             s2.{mvec_col},
+             %s::float4[],
+             %s::float4[],
+             %s::float4,
+             %s::float4,
+             %s::boolean
+         ) AS loc
+    ORDER BY loc.score DESC
+    LIMIT {int(top_k)};
+    """.strip()
+
+
+def build_muvera_three_stage_query(
+    table: str,
+    id_col: str = "id",
+    fde_col: str = "fde_2048",
+    fde_type: str = "halfvec(2048)",
+    mvec_col: str = "mvec",
+    k_sim: int = 3,
+    r_reps: int = 16,
+    d_proj: int = 16,
+    seed: int = 42,
+    where_sql: str = "",
+    n1: int = 500,
+    n2: int = 150,
+    top_k: int = 10,
+) -> str:
+    """Generate a 3-stage MUVERA HNSW -> 1-bit Hamming -> maxsim_localize SQL query.
+
+    Uses a scalar InitPlan subquery `(SELECT muvera_encode_query(...))` so PostgreSQL
+    evaluates the FDE once and plans a true `pgvector` HNSW Index Scan on `fde_col`.
+    """
+    where_clause = f"WHERE {where_sql}" if where_sql.strip() else ""
+    return f"""
+    WITH q_mv AS MATERIALIZED (
+        SELECT multivec_from_int8(%s, %s) AS q
+    ),
+    s1 AS (
+        SELECT {id_col}, {mvec_col}
+        FROM {table}
+        {where_clause}
+        ORDER BY {fde_col} <#> (
+            SELECT muvera_encode_query(q, {int(k_sim)}, {int(r_reps)}, {int(d_proj)}, {int(seed)})::{fde_type}
+            FROM q_mv
+        )
         LIMIT {int(n1)}
     ),
     s2 AS (

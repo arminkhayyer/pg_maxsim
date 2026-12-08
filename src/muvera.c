@@ -54,27 +54,60 @@ gray_hamming(uint32 a, uint32 b)
 #endif
 }
 
-/*
- * MUVERA Fixed-Dimensional Encoding (Dhulipala et al., arXiv:2405.19504):
- *
- * Maps a variable-length multi-vector set into a single fixed vector of length
- * `r_reps * (1 << k_sim) * d_proj` whose inner product approximates MaxSim(Q, D).
- *
- * Asymmetric aggregation:
- *   - Document (is_query=false): average vectors in each SimHash bucket + fill empty buckets
- *     from nearest non-empty SimHash code (paper's fill_empty_partitions rule).
- *   - Query    (is_query=true) : sum vectors in each SimHash bucket (empty buckets stay 0).
- *
- * Output is suitable for direct casting to pgvector `vector(N)` and HNSW indexing!
- */
-void
-pg_maxsim_muvera_encode(
+typedef struct MuveraPlanCache
+{
+    uint16 dim;
+    int32  k_sim;
+    int32  r_reps;
+    int32  d_proj;
+    uint64 seed;
+    float *hyperplanes; /* [r_reps * k_sim * dim] */
+    int8  *jl_signs;    /* [r_reps * d_proj * dim] or NULL */
+} MuveraPlanCache;
+
+static void
+muvera_fill_projections(
+    uint16 dim,
+    int32 k_sim,
+    int32 r_reps,
+    int32 d_proj,
+    uint64 seed,
+    float *hyperplanes,
+    int8 *jl_signs)
+{
+    uint64 prng = seed ^ 0xA5A5A5A55A5A5A5AULL;
+    size_t hp_stride = (size_t)k_sim * (size_t)dim;
+    size_t jl_stride = (size_t)d_proj * (size_t)dim;
+
+    for (int32 rep = 0; rep < r_reps; rep++)
+    {
+        float *hp_rep = hyperplanes + (size_t)rep * hp_stride;
+        for (size_t idx = 0; idx < hp_stride; idx++)
+            hp_rep[idx] = prng_normal(&prng);
+
+        if (jl_signs != NULL)
+        {
+            int8 *jl_rep = jl_signs + (size_t)rep * jl_stride;
+            size_t idx = 0;
+            while (idx < jl_stride)
+            {
+                uint64 bits = splitmix64_next(&prng);
+                for (int b = 0; b < 64 && idx < jl_stride; b++, idx++)
+                    jl_rep[idx] = ((bits >> b) & 1ULL) ? 1 : -1;
+            }
+        }
+    }
+}
+
+static void
+muvera_encode_with_projections(
     const MultiVec *mv,
     bool is_query,
     int32 k_sim,
     int32 r_reps,
     int32 d_proj,
-    uint64 seed,
+    const float *all_hyperplanes,
+    const int8 *all_jl_signs,
     float *out_fde)
 {
     uint16 k = mv->k;
@@ -85,44 +118,23 @@ pg_maxsim_muvera_encode(
     int32 out_dim = r_reps * n_buckets * d_proj;
     float rep_scale = 1.0f / sqrtf((float)r_reps);
     float proj_scale = (d_proj < (int32)dim) ? (1.0f / sqrtf((float)d_proj)) : 1.0f;
+    size_t hp_stride = (size_t)k_sim * (size_t)dim;
+    size_t jl_stride = (size_t)d_proj * (size_t)dim;
 
-    /* Scratch buffers allocated once per call */
-    float  *hyperplanes = (float *) palloc((size_t)k_sim * (size_t)dim * sizeof(float));
-    int8   *jl_signs    = (d_proj < (int32)dim) ? (int8 *) palloc((size_t)d_proj * (size_t)dim) : NULL;
     uint32 *vec_buckets = (uint32 *) palloc((size_t)k * sizeof(uint32));
     float  *bucket_acc  = (float *) palloc((size_t)n_buckets * (size_t)dim * sizeof(float));
     int32  *bucket_cnt  = (int32 *) palloc((size_t)n_buckets * sizeof(int32));
 
-    uint64 prng = seed ^ 0xA5A5A5A55A5A5A5AULL;
     memset(out_fde, 0, (size_t)out_dim * sizeof(float));
 
     for (int32 rep = 0; rep < r_reps; rep++)
     {
+        const float *hyperplanes = all_hyperplanes + (size_t)rep * hp_stride;
+        const int8  *jl_signs    = (all_jl_signs != NULL) ? (all_jl_signs + (size_t)rep * jl_stride) : NULL;
         float *rep_out = out_fde + (size_t)rep * (size_t)n_buckets * (size_t)d_proj;
         float combined_scale = rep_scale * proj_scale;
 
-        /* 1. Sample k_sim Gaussian SimHash hyperplanes */
-        for (int32 h = 0; h < k_sim; h++)
-        {
-            float *hp = hyperplanes + (size_t)h * dim;
-            for (uint16 j = 0; j < dim; j++)
-                hp[j] = prng_normal(&prng);
-        }
-
-        /* 2. Sample JL Rademacher projection signs (+/- 1) if reducing dimension */
-        if (jl_signs != NULL)
-        {
-            size_t total = (size_t)d_proj * (size_t)dim;
-            size_t idx = 0;
-            while (idx < total)
-            {
-                uint64 bits = splitmix64_next(&prng);
-                for (int b = 0; b < 64 && idx < total; b++, idx++)
-                    jl_signs[idx] = ((bits >> b) & 1ULL) ? 1 : -1;
-            }
-        }
-
-        /* 3. Assign every vector to its SimHash bucket & accumulate */
+        /* 1. Assign every vector to its SimHash bucket & accumulate */
         memset(bucket_acc, 0, (size_t)n_buckets * (size_t)dim * sizeof(float));
         memset(bucket_cnt, 0, (size_t)n_buckets * sizeof(int32));
 
@@ -147,7 +159,7 @@ pg_maxsim_muvera_encode(
                 acc[j] += (float)row[j] * inv_scale;
         }
 
-        /* 4. Asymmetric document averaging + fill empty partitions */
+        /* 2. Asymmetric document averaging + fill empty partitions */
         if (!is_query)
         {
             for (int32 b = 0; b < n_buckets; b++)
@@ -191,7 +203,7 @@ pg_maxsim_muvera_encode(
             }
         }
 
-        /* 5. Project each bucket into d_proj dimensions and write into output FDE */
+        /* 3. Project each bucket into d_proj dimensions and write into output FDE */
         for (int32 b = 0; b < n_buckets; b++)
         {
             const float *src = bucket_acc + (size_t)b * dim;
@@ -216,12 +228,81 @@ pg_maxsim_muvera_encode(
         }
     }
 
-    pfree(hyperplanes);
-    if (jl_signs != NULL)
-        pfree(jl_signs);
     pfree(vec_buckets);
     pfree(bucket_acc);
     pfree(bucket_cnt);
+}
+
+/*
+ * MUVERA Fixed-Dimensional Encoding (Dhulipala et al., arXiv:2405.19504).
+ * Standalone entry point (allocates temporary projections).
+ */
+void
+pg_maxsim_muvera_encode(
+    const MultiVec *mv,
+    bool is_query,
+    int32 k_sim,
+    int32 r_reps,
+    int32 d_proj,
+    uint64 seed,
+    float *out_fde)
+{
+    float *hyperplanes = (float *) palloc((size_t)r_reps * (size_t)k_sim * (size_t)mv->dim * sizeof(float));
+    int8  *jl_signs    = (d_proj < (int32)mv->dim) ? (int8 *) palloc((size_t)r_reps * (size_t)d_proj * (size_t)mv->dim) : NULL;
+
+    muvera_fill_projections(mv->dim, k_sim, r_reps, d_proj, seed, hyperplanes, jl_signs);
+    muvera_encode_with_projections(mv, is_query, k_sim, r_reps, d_proj, hyperplanes, jl_signs, out_fde);
+
+    pfree(hyperplanes);
+    if (jl_signs != NULL)
+        pfree(jl_signs);
+}
+
+static MuveraPlanCache *
+muvera_get_cached_plan(
+    FunctionCallInfo fcinfo,
+    uint16 dim,
+    int32 k_sim,
+    int32 r_reps,
+    int32 d_proj,
+    uint64 seed)
+{
+    MuveraPlanCache *cache = (MuveraPlanCache *) fcinfo->flinfo->fn_extra;
+    MemoryContext oldctx;
+
+    if (cache != NULL &&
+        cache->dim == dim &&
+        cache->k_sim == k_sim &&
+        cache->r_reps == r_reps &&
+        cache->d_proj == d_proj &&
+        cache->seed == seed)
+    {
+        return cache;
+    }
+
+    oldctx = MemoryContextSwitchTo(fcinfo->flinfo->fn_mcxt);
+    if (cache != NULL)
+    {
+        if (cache->hyperplanes != NULL)
+            pfree(cache->hyperplanes);
+        if (cache->jl_signs != NULL)
+            pfree(cache->jl_signs);
+        pfree(cache);
+    }
+
+    cache = (MuveraPlanCache *) palloc(sizeof(MuveraPlanCache));
+    cache->dim = dim;
+    cache->k_sim = k_sim;
+    cache->r_reps = r_reps;
+    cache->d_proj = d_proj;
+    cache->seed = seed;
+    cache->hyperplanes = (float *) palloc((size_t)r_reps * (size_t)k_sim * (size_t)dim * sizeof(float));
+    cache->jl_signs = (d_proj < (int32)dim) ? (int8 *) palloc((size_t)r_reps * (size_t)d_proj * (size_t)dim) : NULL;
+
+    muvera_fill_projections(dim, k_sim, r_reps, d_proj, seed, cache->hyperplanes, cache->jl_signs);
+    fcinfo->flinfo->fn_extra = cache;
+    MemoryContextSwitchTo(oldctx);
+    return cache;
 }
 
 static Datum
@@ -233,6 +314,7 @@ muvera_encode_common(PG_FUNCTION_ARGS, bool is_query)
     int32 d_proj = PG_GETARG_INT32(3);
     int32 seed   = PG_GETARG_INT32(4);
     int32 out_dim;
+    MuveraPlanCache *cache;
     float *fde;
     Datum *elems;
     ArrayType *result;
@@ -258,8 +340,9 @@ muvera_encode_common(PG_FUNCTION_ARGS, bool is_query)
                 (errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
                  errmsg("MUVERA output dimension %d exceeds maximum 16000", out_dim)));
 
+    cache = muvera_get_cached_plan(fcinfo, mv->dim, k_sim, r_reps, d_proj, (uint64)(uint32)seed);
     fde = (float *) palloc((size_t)out_dim * sizeof(float));
-    pg_maxsim_muvera_encode(mv, is_query, k_sim, r_reps, d_proj, (uint64)(uint32)seed, fde);
+    muvera_encode_with_projections(mv, is_query, k_sim, r_reps, d_proj, cache->hyperplanes, cache->jl_signs, fde);
 
     elems = (Datum *) palloc((size_t)out_dim * sizeof(Datum));
     for (int32 i = 0; i < out_dim; i++)

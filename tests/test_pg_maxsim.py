@@ -189,16 +189,15 @@ def run_tests() -> None:
         assert hits[0][2] == [5, 27, 51], f"Expected exact localized centroids [5, 27, 51], got {hits[0][2]}"
         print(f"  [PASS] 3-stage pgvector HNSW + Hamming + Localize found needle doc #42 at rank 1 with exact centroids {hits[0][2]}")
 
-        # Test MUVERA Stage-1 recall via pgvector HNSW!
+        # Test MUVERA Stage-1 recall via pgvector HNSW (using scalar InitPlan subquery!)
         muvera_hits = conn.execute(
             """
-            WITH q AS (SELECT muvera_encode_query(multivec_from_int8(%s, %s))::vector(1024) AS qf)
-            SELECT id, (fde_vec <#> q.qf) AS dist
-            FROM test_docs, q
-            ORDER BY fde_vec <#> q.qf
+            SELECT id, (fde_vec <#> (SELECT muvera_encode_query(multivec_from_int8(%s, %s))::vector(1024))) AS dist
+            FROM test_docs
+            ORDER BY fde_vec <#> (SELECT muvera_encode_query(multivec_from_int8(%s, %s))::vector(1024))
             LIMIT 10
             """,
-            (q_dim, q_bytes),
+            (q_dim, q_bytes, q_dim, q_bytes),
         ).fetchall()
         muvera_ids = [r[0] for r in muvera_hits]
         assert 42 in muvera_ids, f"MUVERA HNSW Stage-1 missed needle doc 42: top10={muvera_ids}"

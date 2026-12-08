@@ -169,8 +169,8 @@ CREATE OPERATOR <~> (
 
 CREATE FUNCTION muvera_encode_doc(
     doc    multivec,
-    k_sim  int4 DEFAULT 4,
-    r_reps int4 DEFAULT 4,
+    k_sim  int4 DEFAULT 2,
+    r_reps int4 DEFAULT 16,
     d_proj int4 DEFAULT 16,
     seed   int4 DEFAULT 42
 )
@@ -180,8 +180,8 @@ LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
 
 CREATE FUNCTION muvera_encode_query(
     query  multivec,
-    k_sim  int4 DEFAULT 4,
-    r_reps int4 DEFAULT 4,
+    k_sim  int4 DEFAULT 2,
+    r_reps int4 DEFAULT 16,
     d_proj int4 DEFAULT 16,
     seed   int4 DEFAULT 42
 )

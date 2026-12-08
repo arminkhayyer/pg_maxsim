@@ -21,9 +21,10 @@ jobs:
       - name: Validate META.json & build PGXN distribution zip
         run: |
           docker run --rm \
-            -v "$PWD:/tmp/pgxn_work/repo" -w /tmp/pgxn_work/repo \
+            -v "$PWD:/work" -w /work \
+            -e GITHUB_OUTPUT=/tmp/pgxn_out \
             pgxn/pgxn-tools:latest \
-            sh -c 'git config --global --add safe.directory /tmp/pgxn_work/repo && pgxn-bundle && (ls /tmp/pgxn_work/repo/pg_maxsim-*.zip 2>/dev/null || mv /tmp/pgxn_work/pg_maxsim-*.zip /tmp/pgxn_work/repo/)'
+            sh -c 'git config --global --add safe.directory /work && pgxn-bundle'
           ls -lh pg_maxsim-*.zip
 
       - name: Publish to PGXN (when PGXN secrets are configured)
@@ -33,10 +34,10 @@ jobs:
         run: |
           if [ -n "$PGXN_USERNAME" ] && [ -n "$PGXN_PASSWORD" ]; then
             docker run --rm \
-              -v "$PWD:/tmp/pgxn_work/repo" -w /tmp/pgxn_work/repo \
+              -v "$PWD:/work" -w /work \
               -e PGXN_USERNAME -e PGXN_PASSWORD \
               pgxn/pgxn-tools:latest \
-              sh -c 'git config --global --add safe.directory /tmp/pgxn_work/repo && pgxn-release pg_maxsim-*.zip'
+              sh -c 'git config --global --add safe.directory /work && pgxn-release'
           else
             echo "PGXN_USERNAME/PGXN_PASSWORD secrets not set; skipping PGXN upload."
           fi

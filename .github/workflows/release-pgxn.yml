@@ -3,7 +3,7 @@ name: Release & PGXN Publish
 on:
   push:
     tags:
-      - "v*"
+      - "v[0-9]+.[0-9]+.[0-9]+"
 
 permissions:
   contents: write
@@ -19,9 +19,12 @@ jobs:
           fetch-depth: 0
 
       - name: Validate META.json & build PGXN distribution zip
-        uses: docker://pgxn/pgxn-tools:latest
-        with:
-          args: pgxn-bundle
+        run: |
+          docker run --rm \
+            -v "$PWD:/work" -w /work \
+            pgxn/pgxn-tools:latest \
+            sh -c 'git config --global --add safe.directory /work && pgxn-bundle'
+          ls -lh pg_maxsim-*.zip
 
       - name: Publish to PGXN (when PGXN secrets are configured)
         env:
@@ -32,7 +35,8 @@ jobs:
             docker run --rm \
               -v "$PWD:/work" -w /work \
               -e PGXN_USERNAME -e PGXN_PASSWORD \
-              pgxn/pgxn-tools:latest pgxn-release
+              pgxn/pgxn-tools:latest \
+              sh -c 'git config --global --add safe.directory /work && pgxn-release'
           else
             echo "PGXN_USERNAME/PGXN_PASSWORD secrets not set; skipping PGXN upload."
           fi

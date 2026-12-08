@@ -3,7 +3,9 @@
 
 #include "postgres.h"
 #include "fmgr.h"
+#if PG_VERSION_NUM >= 160000
 #include "varatt.h"
+#endif
 
 #include <math.h>
 #include <stdint.h>

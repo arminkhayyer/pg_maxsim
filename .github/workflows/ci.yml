@@ -54,20 +54,23 @@ jobs:
           sudo make PG_CONFIG=/usr/lib/postgresql/${{ matrix.pg_version }}/bin/pg_config \
                OPTFLAGS="${{ matrix.optflags }}" install
 
-      - name: Start PostgreSQL ${{ matrix.pg_version }} and create test database
+      - name: Start isolated PostgreSQL ${{ matrix.pg_version }} instance and create test database
         run: |
-          sudo pg_ctlcluster ${{ matrix.pg_version }} main start
-          sudo -u postgres createuser --superuser "$USER"
-          createdb pg_maxsim_test
+          PG_BIN=/usr/lib/postgresql/${{ matrix.pg_version }}/bin
+          mkdir -p /tmp/pg_sock
+          "$PG_BIN/initdb" -D /tmp/pg_data --auth=trust --no-locale --encoding=UTF8
+          "$PG_BIN/pg_ctl" -D /tmp/pg_data -l /tmp/pg.log -o "-k /tmp/pg_sock -p 55432" start
+          "$PG_BIN/createdb" -h /tmp/pg_sock -p 55432 pg_maxsim_test
 
       - name: Run SQL regression tests
         run: |
-          psql -d pg_maxsim_test -v ON_ERROR_STOP=1 -f tests/sql/pg_maxsim.sql
+          PG_BIN=/usr/lib/postgresql/${{ matrix.pg_version }}/bin
+          "$PG_BIN/psql" -h /tmp/pg_sock -p 55432 -d pg_maxsim_test -v ON_ERROR_STOP=1 -f tests/sql/pg_maxsim.sql
 
       - name: Run Python + pgvector parity & HNSW integration tests
         run: |
           python3 -m pip install --quiet "psycopg[binary]" numpy
-          PG_DSN="dbname=pg_maxsim_test" python3 tests/test_pg_maxsim.py
+          PG_DSN="host=/tmp/pg_sock port=55432 dbname=pg_maxsim_test" python3 tests/test_pg_maxsim.py
 
   docker-build:
     name: Docker Image Build (PG 17 + pgvector + pg_maxsim)

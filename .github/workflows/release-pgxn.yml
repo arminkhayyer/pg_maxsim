@@ -24,13 +24,18 @@ jobs:
           args: pgxn-bundle
 
       - name: Publish to PGXN (when PGXN secrets are configured)
-        if: ${{ secrets.PGXN_USERNAME != '' && secrets.PGXN_PASSWORD != '' }}
-        uses: docker://pgxn/pgxn-tools:latest
         env:
           PGXN_USERNAME: ${{ secrets.PGXN_USERNAME }}
           PGXN_PASSWORD: ${{ secrets.PGXN_PASSWORD }}
-        with:
-          args: pgxn-release
+        run: |
+          if [ -n "$PGXN_USERNAME" ] && [ -n "$PGXN_PASSWORD" ]; then
+            docker run --rm \
+              -v "$PWD:/work" -w /work \
+              -e PGXN_USERNAME -e PGXN_PASSWORD \
+              pgxn/pgxn-tools:latest pgxn-release
+          else
+            echo "PGXN_USERNAME/PGXN_PASSWORD secrets not set; skipping PGXN upload."
+          fi
 
       - name: Create GitHub Release with PGXN archive
         uses: softprops/action-gh-release@v2

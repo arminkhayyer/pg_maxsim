@@ -38,7 +38,7 @@ prng_normal(uint64 *state)
 }
 
 static inline int
-gray_hamming(uint32 a, uint32 b)
+bucket_hamming(uint32 a, uint32 b)
 {
 #if defined(__GNUC__) || defined(__clang__)
     return __builtin_popcount(a ^ b);
@@ -99,6 +99,29 @@ muvera_fill_projections(
     }
 }
 
+/*
+ * Exact SimHash projection <hp, row>: every float x int8 product is exact in
+ * double and the summation order is fixed, so bucket ids do not depend on the
+ * SIMD kernels or on compiler FMA contraction.
+ */
+static inline double
+simhash_dot(const float *hp, const int8 *row, uint16 dim)
+{
+    double      acc0 = 0.0, acc1 = 0.0, acc2 = 0.0, acc3 = 0.0;
+    uint32      j = 0;
+
+    for (; j + 4 <= dim; j += 4)
+    {
+        acc0 += (double) hp[j] * (double) row[j];
+        acc1 += (double) hp[j + 1] * (double) row[j + 1];
+        acc2 += (double) hp[j + 2] * (double) row[j + 2];
+        acc3 += (double) hp[j + 3] * (double) row[j + 3];
+    }
+    for (; j < dim; j++)
+        acc0 += (double) hp[j] * (double) row[j];
+    return (acc0 + acc1) + (acc2 + acc3);
+}
+
 static void
 muvera_encode_with_projections(
     const MultiVec *mv,
@@ -110,84 +133,78 @@ muvera_encode_with_projections(
     const int8 *all_jl_signs,
     float *out_fde)
 {
-    uint16 k = mv->k;
-    uint16 dim = mv->dim;
+    uint16      k = mv->k;
+    uint16      dim = mv->dim;
     const int8 *codes = multivec_codes_cptr(mv);
-    float inv_scale = 1.0f / mv->scale;
-    int32 n_buckets = 1 << k_sim;
-    int32 out_dim = r_reps * n_buckets * d_proj;
-    float rep_scale = 1.0f / sqrtf((float)r_reps);
-    float proj_scale = (d_proj < (int32)dim) ? (1.0f / sqrtf((float)d_proj)) : 1.0f;
-    size_t hp_stride = (size_t)k_sim * (size_t)dim;
-    size_t jl_stride = (size_t)d_proj * (size_t)dim;
+    float       inv_scale = 1.0f / mv->scale;
+    int32       n_buckets = 1 << k_sim;
+    float       rep_scale = 1.0f / sqrtf((float) r_reps);
+    float       proj_scale = (d_proj < (int32) dim) ? (1.0f / sqrtf((float) d_proj)) : 1.0f;
+    float       combined_scale = rep_scale * proj_scale;
+    size_t      hp_stride = (size_t) k_sim * (size_t) dim;
+    size_t      jl_stride = (size_t) d_proj * (size_t) dim;
 
-    uint32 *vec_buckets = (uint32 *) palloc((size_t)k * sizeof(uint32));
-    float  *bucket_acc  = (float *) palloc((size_t)n_buckets * (size_t)dim * sizeof(float));
-    int32  *bucket_cnt  = (int32 *) palloc((size_t)n_buckets * sizeof(int32));
-
-    memset(out_fde, 0, (size_t)out_dim * sizeof(float));
+    uint32     *vec_buckets = (uint32 *) palloc((size_t) k * sizeof(uint32));
+    int32      *bucket_sum = (int32 *) palloc((size_t) n_buckets * (size_t) dim * sizeof(int32));
+    int32      *bucket_cnt = (int32 *) palloc((size_t) n_buckets * sizeof(int32));
+    float      *val = (float *) palloc((size_t) dim * sizeof(float));
 
     for (int32 rep = 0; rep < r_reps; rep++)
     {
-        const float *hyperplanes = all_hyperplanes + (size_t)rep * hp_stride;
-        const int8  *jl_signs    = (all_jl_signs != NULL) ? (all_jl_signs + (size_t)rep * jl_stride) : NULL;
-        float *rep_out = out_fde + (size_t)rep * (size_t)n_buckets * (size_t)d_proj;
-        float combined_scale = rep_scale * proj_scale;
+        const float *hyperplanes = all_hyperplanes + (size_t) rep * hp_stride;
+        const int8 *jl_signs = (all_jl_signs != NULL) ? (all_jl_signs + (size_t) rep * jl_stride) : NULL;
+        float      *rep_out = out_fde + (size_t) rep * (size_t) n_buckets * (size_t) d_proj;
 
-        /* 1. Assign every vector to its SimHash bucket & accumulate */
-        memset(bucket_acc, 0, (size_t)n_buckets * (size_t)dim * sizeof(float));
-        memset(bucket_cnt, 0, (size_t)n_buckets * sizeof(int32));
+        /* 1. Assign every vector to its SimHash bucket; sum integer codes exactly. */
+        memset(bucket_sum, 0, (size_t) n_buckets * (size_t) dim * sizeof(int32));
+        memset(bucket_cnt, 0, (size_t) n_buckets * sizeof(int32));
 
-        for (uint16 i = 0; i < k; i++)
+        for (uint32 i = 0; i < k; i++)
         {
-            const int8 *row = codes + (size_t)i * dim;
-            uint32 bucket = 0;
-            float *acc;
+            const int8 *row = codes + (size_t) i * dim;
+            uint32      bucket = 0;
+            int32      *sum;
 
             for (int32 h = 0; h < k_sim; h++)
             {
-                const float *hp = hyperplanes + (size_t)h * dim;
-                float dot = pg_maxsim_dot_f32_i8(hp, row, dim);
-                if (dot >= 0.0f)
+                if (simhash_dot(hyperplanes + (size_t) h * dim, row, dim) >= 0.0)
                     bucket |= (1U << h);
             }
             vec_buckets[i] = bucket;
             bucket_cnt[bucket]++;
 
-            acc = bucket_acc + (size_t)bucket * dim;
-            for (uint16 j = 0; j < dim; j++)
-                acc[j] += (float)row[j] * inv_scale;
+            sum = bucket_sum + (size_t) bucket * dim;
+            for (uint32 j = 0; j < dim; j++)
+                sum[j] += row[j];
         }
 
-        /* 2. Asymmetric document averaging + fill empty partitions */
-        if (!is_query)
+        for (int32 b = 0; b < n_buckets; b++)
         {
-            for (int32 b = 0; b < n_buckets; b++)
+            float      *dst = rep_out + (size_t) b * d_proj;
+
+            /*
+             * 2. Asymmetric aggregation: queries sum their bucket, documents
+             * average it, and empty document buckets copy the vector whose
+             * SimHash code is nearest (MUVERA fill_empty_partitions).
+             */
+            if (bucket_cnt[b] > 0)
             {
-                if (bucket_cnt[b] > 0)
-                {
-                    float inv_c = 1.0f / (float)bucket_cnt[b];
-                    float *acc = bucket_acc + (size_t)b * dim;
-                    for (uint16 j = 0; j < dim; j++)
-                        acc[j] *= inv_c;
-                }
+                const int32 *sum = bucket_sum + (size_t) b * dim;
+                float       factor = is_query ? inv_scale : inv_scale / (float) bucket_cnt[b];
+
+                for (uint32 j = 0; j < dim; j++)
+                    val[j] = (float) sum[j] * factor;
             }
-
-            /* Fill empty buckets from nearest SimHash vector (MUVERA fill_empty_partitions) */
-            for (int32 b = 0; b < n_buckets; b++)
+            else if (!is_query)
             {
-                int best_hd;
-                uint16 best_i;
+                int         best_hd = k_sim + 1;
+                uint16      best_i = 0;
                 const int8 *src;
-                float *dst;
 
-                if (bucket_cnt[b] > 0)
-                    continue;
-                best_hd = k_sim + 1;
-                best_i = 0;
-                for (uint16 i = 0; i < k; i++)
+                for (uint32 i = 0; i < k; i++)
                 {
-                    int hd = gray_hamming((uint32)b, vec_buckets[i]);
+                    int         hd = bucket_hamming((uint32) b, vec_buckets[i]);
+
                     if (hd < best_hd)
                     {
                         best_hd = hd;
@@ -196,32 +213,31 @@ muvera_encode_with_projections(
                             break;
                     }
                 }
-                src = codes + (size_t)best_i * dim;
-                dst = bucket_acc + (size_t)b * dim;
-                for (uint16 j = 0; j < dim; j++)
-                    dst[j] = (float)src[j] * inv_scale;
+                src = codes + (size_t) best_i * dim;
+                for (uint32 j = 0; j < dim; j++)
+                    val[j] = (float) src[j] * inv_scale;
             }
-        }
+            else
+            {
+                memset(dst, 0, (size_t) d_proj * sizeof(float));
+                continue;
+            }
 
-        /* 3. Project each bucket into d_proj dimensions and write into output FDE */
-        for (int32 b = 0; b < n_buckets; b++)
-        {
-            const float *src = bucket_acc + (size_t)b * dim;
-            float *dst = rep_out + (size_t)b * d_proj;
-
+            /* 3. Project the bucket to d_proj dims (identity when d_proj == dim, else +-1 JL). */
             if (jl_signs == NULL)
             {
                 for (int32 j = 0; j < d_proj; j++)
-                    dst[j] = src[j] * combined_scale;
+                    dst[j] = val[j] * combined_scale;
             }
             else
             {
                 for (int32 p = 0; p < d_proj; p++)
                 {
-                    const int8 *srow = jl_signs + (size_t)p * dim;
-                    float s = 0.0f;
-                    for (uint16 j = 0; j < dim; j++)
-                        s += (srow[j] > 0) ? src[j] : -src[j];
+                    const int8 *srow = jl_signs + (size_t) p * dim;
+                    float       s = 0.0f;
+
+                    for (uint32 j = 0; j < dim; j++)
+                        s += (srow[j] > 0) ? val[j] : -val[j];
                     dst[p] = s * combined_scale;
                 }
             }
@@ -229,33 +245,9 @@ muvera_encode_with_projections(
     }
 
     pfree(vec_buckets);
-    pfree(bucket_acc);
+    pfree(bucket_sum);
     pfree(bucket_cnt);
-}
-
-/*
- * MUVERA Fixed-Dimensional Encoding (Dhulipala et al., arXiv:2405.19504).
- * Standalone entry point (allocates temporary projections).
- */
-void
-pg_maxsim_muvera_encode(
-    const MultiVec *mv,
-    bool is_query,
-    int32 k_sim,
-    int32 r_reps,
-    int32 d_proj,
-    uint64 seed,
-    float *out_fde)
-{
-    float *hyperplanes = (float *) palloc((size_t)r_reps * (size_t)k_sim * (size_t)mv->dim * sizeof(float));
-    int8  *jl_signs    = (d_proj < (int32)mv->dim) ? (int8 *) palloc((size_t)r_reps * (size_t)d_proj * (size_t)mv->dim) : NULL;
-
-    muvera_fill_projections(mv->dim, k_sim, r_reps, d_proj, seed, hyperplanes, jl_signs);
-    muvera_encode_with_projections(mv, is_query, k_sim, r_reps, d_proj, hyperplanes, jl_signs, out_fde);
-
-    pfree(hyperplanes);
-    if (jl_signs != NULL)
-        pfree(jl_signs);
+    pfree(val);
 }
 
 static MuveraPlanCache *

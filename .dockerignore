@@ -1,0 +1,10 @@
+.git
+.github
+**/__pycache__
+**/*.pyc
+*.o
+*.so
+*.bc
+results/
+regression.*
+benchmarks/results/

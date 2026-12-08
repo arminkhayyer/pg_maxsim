@@ -6,10 +6,23 @@ and mapping returned `matched_centroids` back to document sections / bounding bo
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any, Sequence
 
 import numpy as np
+
+# Unquoted or double-quoted SQL identifier, optionally schema-qualified.
+_IDENT_PART = r'(?:[A-Za-z_][A-Za-z0-9_$]*|"(?:[^"\x00]|"")+")'
+_IDENT_RE = re.compile(rf"^{_IDENT_PART}(?:\.{_IDENT_PART})?$")
+_FDE_TYPE_RE = re.compile(r"^(?:vector|halfvec)\(\d{1,5}\)$")
+
+
+def _ident(name: str) -> str:
+    """Return `name` if it is a valid (optionally schema-qualified) SQL identifier, else raise."""
+    if not isinstance(name, str) or not _IDENT_RE.match(name):
+        raise ValueError(f"Invalid SQL identifier: {name!r}")
+    return name
 
 
 @dataclass
@@ -75,6 +88,9 @@ def build_three_stage_query(
 ) -> str:
     """Generate a parameterized 3-stage SQL query (pgvector HNSW -> 1-bit Hamming -> int8 + localize).
 
+    `table` and the column names must be SQL identifiers; `where_sql` is inserted verbatim and
+    must be trusted SQL (bind user-supplied values as parameters instead).
+
     Bind parameters (psycopg3 %s order):
         1. mean_vec literal (`str` or pgvector vector)
         2. query dim (`int`)
@@ -85,6 +101,7 @@ def build_three_stage_query(
         7. noise_beta (`float`, e.g. 2.5)
         8. normalize (`bool`, e.g. True)
     """
+    table, id_col, mean_col, mvec_col = _ident(table), _ident(id_col), _ident(mean_col), _ident(mvec_col)
     where_clause = f"WHERE {where_sql}" if where_sql.strip() else ""
     return f"""
     WITH q_mv AS MATERIALIZED (
@@ -114,8 +131,8 @@ def build_three_stage_query(
              s2.{mvec_col},
              %s::float4[],
              %s::float4[],
-             %s::float4,
-             %s::float4,
+             %s::float8,
+             %s::float8,
              %s::boolean
          ) AS loc
     ORDER BY loc.score DESC
@@ -142,7 +159,12 @@ def build_muvera_three_stage_query(
 
     Uses a scalar InitPlan subquery `(SELECT muvera_encode_query(...))` so PostgreSQL
     evaluates the FDE once and plans a true `pgvector` HNSW Index Scan on `fde_col`.
+    Bind parameters and identifier rules are the same as for `build_three_stage_query`,
+    minus the mean vector.
     """
+    table, id_col, fde_col, mvec_col = _ident(table), _ident(id_col), _ident(fde_col), _ident(mvec_col)
+    if not _FDE_TYPE_RE.match(fde_type):
+        raise ValueError(f"fde_type must look like 'vector(N)' or 'halfvec(N)', got {fde_type!r}")
     where_clause = f"WHERE {where_sql}" if where_sql.strip() else ""
     return f"""
     WITH q_mv AS MATERIALIZED (
@@ -175,8 +197,8 @@ def build_muvera_three_stage_query(
              s2.{mvec_col},
              %s::float4[],
              %s::float4[],
-             %s::float4,
-             %s::float4,
+             %s::float8,
+             %s::float8,
              %s::boolean
          ) AS loc
     ORDER BY loc.score DESC

@@ -1,10 +1,11 @@
 """Systems Scaling (1K -> 10K -> 50K docs) & SIMD Microbenchmark (AVX2+FMA+POPCNT vs Portable C).
 
 Usage:
-    # 1. Measure portable C build (compiled with OPTFLAGS="-O3")
+    # 1. Measure the portable kernels (make OPTFLAGS="-O3 -DPG_MAXSIM_NO_SIMD" install, then restart)
     PG_DSN="dbname=bench" python benchmarks/bench_scaling_simd.py --mode simd --label portable_c
 
-    # 2. Recompile pg_maxsim with AVX2+FMA+POPCNT, then measure SIMD + 1K/10K/50K scaling
+    # 2. Reinstall the default build (runtime-dispatched AVX2+FMA / POPCNT; check SELECT pg_maxsim_simd()),
+    #    then measure SIMD + 1K/10K/50K scaling
     PG_DSN="dbname=bench" python benchmarks/bench_scaling_simd.py --mode all --label avx2_fma_popcnt
 """
 

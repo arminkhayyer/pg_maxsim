@@ -18,6 +18,14 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Check the tag matches the extension version
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          grep -q "^default_version = '${v}'$" pg_maxsim.control
+          test "$(jq -r .version META.json)" = "${v}"
+          test "$(jq -r .provides.pg_maxsim.version META.json)" = "${v}"
+          test -f "sql/pg_maxsim--${v}.sql"
+
       - name: Validate META.json & build PGXN distribution zip
         run: |
           docker run --rm \

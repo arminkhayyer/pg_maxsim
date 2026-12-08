@@ -1,16 +1,19 @@
-FROM pgvector/pgvector:pg17
+# PostgreSQL + pgvector + pg_maxsim
+#   docker build -t pg_maxsim .
+#   docker build --build-arg PG_MAJOR=18 -t pg_maxsim:pg18 .
+ARG PG_MAJOR=17
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        build-essential \
-        postgresql-server-dev-17 \
+FROM pgvector/pgvector:pg${PG_MAJOR} AS build
+ARG PG_MAJOR
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends build-essential "postgresql-server-dev-${PG_MAJOR}" \
     && rm -rf /var/lib/apt/lists/*
-
-WORKDIR /tmp/pg_maxsim
+WORKDIR /src
 COPY . .
-
-# Portable -O3 build by default for multi-arch Docker; pass --build-arg OPTFLAGS="-O3 -mavx2 -mfma -mpopcnt" on x86_64 AVX2 hosts
+# SIMD kernels are selected at runtime, so this build runs on any CPU of the target architecture.
 ARG OPTFLAGS="-O3"
-RUN make OPTFLAGS="${OPTFLAGS}" install \
-    && rm -rf /tmp/pg_maxsim
+RUN make OPTFLAGS="${OPTFLAGS}" -j"$(nproc)" \
+    && make OPTFLAGS="${OPTFLAGS}" install DESTDIR=/out
 
-WORKDIR /
+FROM pgvector/pgvector:pg${PG_MAJOR}
+COPY --from=build /out/ /

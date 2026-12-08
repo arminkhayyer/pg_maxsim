@@ -1,0 +1,6 @@
+# Keep the PGXN source bundle (git archive) lean.
+.github/                 export-ignore
+.gitattributes           export-ignore
+.gitignore               export-ignore
+.dockerignore            export-ignore
+benchmarks/results/*.png export-ignore

@@ -6,78 +6,108 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  test-postgres:
-    name: PostgreSQL ${{ matrix.pg_version }} (${{ matrix.simd_label }})
-    runs-on: ubuntu-latest
+  test:
+    name: PostgreSQL ${{ matrix.pg }} · ${{ matrix.arch }} · ${{ matrix.kernels }} kernels
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
-        pg_version: [15, 16, 17, 18]
+        pg: [15, 16, 17, 18, 19]
+        runner: [ubuntu-24.04]
+        arch: [x86-64]
+        kernels: [dispatched]
+        optflags: ["-O3"]
         include:
-          - pg_version: 18
-            optflags: "-O3 -mavx2 -mfma -mpopcnt"
-            simd_label: "AVX2+FMA+POPCNT"
-          - pg_version: 17
-            optflags: "-O3 -mavx2 -mfma -mpopcnt"
-            simd_label: "AVX2+FMA+POPCNT"
-          - pg_version: 16
-            optflags: "-O3 -mavx2 -mfma -mpopcnt"
-            simd_label: "AVX2+FMA+POPCNT"
-          - pg_version: 15
+          # Portable kernels (used on CPUs/architectures without AVX2 or NEON)
+          - pg: 18
+            runner: ubuntu-24.04
+            arch: x86-64
+            kernels: portable
+            optflags: "-O3 -DPG_MAXSIM_NO_SIMD"
+          # NEON kernels
+          - pg: 18
+            runner: ubuntu-24.04-arm
+            arch: arm64
+            kernels: dispatched
             optflags: "-O3"
-            simd_label: "Portable C"
+    env:
+      PG_CONFIG: /usr/lib/postgresql/${{ matrix.pg }}/bin/pg_config
+      PGHOST: /tmp/pg_sock
+      PGPORT: "55432"
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - name: Check out
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - name: Install PostgreSQL ${{ matrix.pg_version }}, dev headers, and pgvector
+      - name: Install PostgreSQL ${{ matrix.pg }}, pgvector and test dependencies (PGDG)
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends curl ca-certificates gnupg lsb-release build-essential
           sudo install -d /usr/share/postgresql-common/pgdg
-          sudo curl -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc --fail \
+          sudo curl -fsSLo /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
             https://www.postgresql.org/media/keys/ACCC4CF8.asc
           echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" \
             | sudo tee /etc/apt/sources.list.d/pgdg.list
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            postgresql-${{ matrix.pg_version }} \
-            postgresql-server-dev-${{ matrix.pg_version }} \
-            postgresql-${{ matrix.pg_version }}-pgvector
+            postgresql-${{ matrix.pg }} \
+            postgresql-server-dev-${{ matrix.pg }} \
+            postgresql-${{ matrix.pg }}-pgvector \
+            python3-numpy python3-psycopg
 
-      - name: Build and install pg_maxsim
+      - name: Build (warnings are errors)
         run: |
-          make PG_CONFIG=/usr/lib/postgresql/${{ matrix.pg_version }}/bin/pg_config \
-               OPTFLAGS="${{ matrix.optflags }}" -j"$(nproc)"
-          sudo make PG_CONFIG=/usr/lib/postgresql/${{ matrix.pg_version }}/bin/pg_config \
-               OPTFLAGS="${{ matrix.optflags }}" install
+          make OPTFLAGS="${{ matrix.optflags }}" COPT=-Werror -j"$(nproc)"
+          sudo make PG_CONFIG="$PG_CONFIG" OPTFLAGS="${{ matrix.optflags }}" install
 
-      - name: Start isolated PostgreSQL ${{ matrix.pg_version }} instance and create test database
+      - name: Start a throwaway cluster
         run: |
-          PG_BIN=/usr/lib/postgresql/${{ matrix.pg_version }}/bin
-          mkdir -p /tmp/pg_sock
+          PG_BIN=/usr/lib/postgresql/${{ matrix.pg }}/bin
+          mkdir -p "$PGHOST"
           "$PG_BIN/initdb" -D /tmp/pg_data --auth=trust --no-locale --encoding=UTF8
-          "$PG_BIN/pg_ctl" -D /tmp/pg_data -l /tmp/pg.log -o "-k /tmp/pg_sock -p 55432" start
-          "$PG_BIN/createdb" -h /tmp/pg_sock -p 55432 pg_maxsim_test
+          "$PG_BIN/pg_ctl" -D /tmp/pg_data -l /tmp/pg.log -o "-k $PGHOST -p $PGPORT" start
 
-      - name: Run SQL regression tests
+      - name: Regression tests (pg_regress)
+        run: make installcheck || { cat regression.diffs; exit 1; }
+
+      - name: Upgrade test (0.1.0 -> current)
         run: |
-          PG_BIN=/usr/lib/postgresql/${{ matrix.pg_version }}/bin
-          "$PG_BIN/psql" -h /tmp/pg_sock -p 55432 -d pg_maxsim_test -v ON_ERROR_STOP=1 -f tests/sql/pg_maxsim.sql
+          git fetch --depth=1 origin tag v0.1.0
+          git show v0.1.0:sql/pg_maxsim--0.1.0.sql \
+            | sudo tee "$("$PG_CONFIG" --sharedir)/extension/pg_maxsim--0.1.0.sql" >/dev/null
+          bash tests/upgrade_test.sh
 
-      - name: Run Python + pgvector parity & HNSW integration tests
-        run: |
-          python3 -m pip install --quiet "psycopg[binary]" numpy
-          PG_DSN="host=/tmp/pg_sock port=55432 dbname=pg_maxsim_test" python3 tests/test_pg_maxsim.py
+      - name: Integration tests (NumPy parity, pgvector HNSW, lossless round-trips)
+        run: PG_DSN="dbname=postgres" python3 tests/test_pg_maxsim.py
 
-  docker-build:
-    name: Docker Image Build (PG 17 + pgvector + pg_maxsim)
-    runs-on: ubuntu-latest
+      - name: Server log
+        if: failure()
+        run: cat /tmp/pg.log
+
+  docker:
+    name: Docker image (PostgreSQL 17 + pgvector + pg_maxsim)
+    runs-on: ubuntu-24.04
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - name: Check out
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - name: Build Docker image
+      - name: Build image
         run: docker build -t pg_maxsim:ci .
+
+      - name: Smoke test
+        run: |
+          docker run -d --name pgms -e POSTGRES_HOST_AUTH_METHOD=trust pg_maxsim:ci
+          timeout 120 sh -c 'until docker logs pgms 2>&1 | grep -q "PostgreSQL init process complete"; do sleep 1; done'
+          timeout 60 sh -c 'until docker exec pgms pg_isready -U postgres; do sleep 1; done'
+          docker exec pgms psql -U postgres -v ON_ERROR_STOP=1 \
+            -c "CREATE EXTENSION vector" \
+            -c "CREATE EXTENSION pg_maxsim" \
+            -c "SELECT pg_maxsim_simd(), maxsim_score('[[1,0],[0,1]]', ARRAY[1,0]::float4[])"

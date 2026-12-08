@@ -11,11 +11,14 @@
 #include <stdint.h>
 #include <string.h>
 
+#define PG_MAXSIM_VERSION_STR   "0.2.0"
+
 /* Format limits and constants */
 #define MULTIVEC_FORMAT_VERSION 1
 #define MULTIVEC_MAX_K          4096
 #define MULTIVEC_MAX_DIM        4096
 #define MULTIVEC_DEFAULT_SCALE  127.0f
+#define MULTIVEC_MAX_CODE       127     /* float input is quantized to [-127, 127]; stored codes may be any int8 */
 
 #define MULTIVEC_FLAG_HAS_BITS  0x01
 
@@ -33,7 +36,7 @@
  *
  *   Payload (immediately follows header):
  *     1. uint64 bits[k * stride_u64]   Packed sign bits (> 0 -> 1, <= 0 -> 0)
- *     2. int8   codes[k * dim]         Fixed-scale int8 quantized unit vectors [-127, 127]
+ *     2. int8   codes[k * dim]         Fixed-scale int8 codes (float input quantizes to [-127, 127])
  */
 typedef struct MultiVec
 {
@@ -116,39 +119,38 @@ store_u64_unaligned(uint8 *ptr, uint64 val)
 #define PG_GETARG_MULTIVEC(n)   DatumGetMultiVec(PG_GETARG_DATUM(n))
 #define PG_RETURN_MULTIVEC(x)   PG_RETURN_POINTER(x)
 
+/*
+ * Float32 query matrices handed to the kernels use a padded row stride (dim
+ * rounded up to a multiple of 8, zero filled) so SIMD loops need no tail code.
+ */
+static inline uint32
+pg_maxsim_f32_stride(uint16 dim)
+{
+    return ((uint32) dim + 7U) & ~7U;
+}
+
 /* Internal constructors & packing helpers (multivec.c) */
 MultiVec *multivec_alloc(uint16 k, uint16 dim, float4 scale);
 void multivec_pack_bits_from_codes(MultiVec *mv);
 void multivec_validate_header(const MultiVec *mv);
+void multivec_validate_prefix(const MultiVec *mv, Size full_size);
+MultiVec *multivec_fetch_bits_prefix(Datum datum, uint16 expected_dim);
 
-/* SIMD kernels (simd_kernels.c) */
-int32  pg_maxsim_dot_i8_i8(const int8 *a, const int8 *b, uint16 dim);
-float  pg_maxsim_dot_f32_i8(const float *q, const int8 *d, uint16 dim);
+/* Kernels with runtime CPU dispatch (simd_kernels.c) */
+void        pg_maxsim_init_kernels(void);
+const char *pg_maxsim_kernel_name(void);
+
+/* Symmetric 1-bit Hamming MaxSim. Reads only the header and sign bitmaps of `doc`. */
 float  pg_maxsim_hamming(const MultiVec *doc, const MultiVec *query);
+/* Exact int8 x int8 MaxSim, scaled by 1 / (doc->scale * query->scale). */
 float  pg_maxsim_int8_score(const MultiVec *doc, const MultiVec *query);
-float  pg_maxsim_f32_score_and_localize(
-    const MultiVec *doc,
-    const float *query_flat,
-    uint16 q_k,
-    const float *weights,
-    float noise_theta,
-    float noise_beta,
-    bool normalize,
-    int32 *out_centroids,     /* optional: length q_k */
-    float *out_sims,          /* optional: length q_k */
-    float *out_contribs       /* optional: length q_k */
-);
+/*
+ * For every query row, the maximum raw dot product (float query x int8 codes,
+ * not divided by doc->scale) over all doc centroids and its first argmax.
+ * `query` holds q_k rows with stride pg_maxsim_f32_stride(doc->dim).
+ */
+void   pg_maxsim_f32_best(const MultiVec *doc, const float *query, uint16 q_k,
+                          float *best_dot, int32 *best_idx);
 void   pg_maxsim_compute_mean(const MultiVec *mv, float *out_mean);
-
-/* MUVERA FDE encoder (muvera.c) */
-void   pg_maxsim_muvera_encode(
-    const MultiVec *mv,
-    bool is_query,
-    int32 k_sim,
-    int32 r_reps,
-    int32 d_proj,
-    uint64 seed,
-    float *out_fde
-);
 
 #endif /* PG_MAXSIM_H */

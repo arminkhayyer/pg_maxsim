@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/arminkhayyer/pg_maxsim/actions/workflows/ci.yml/badge.svg)](https://github.com/arminkhayyer/pg_maxsim/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![PostgreSQL 14–18](https://img.shields.io/badge/PostgreSQL-14%E2%80%9318-336791.svg)](https://www.postgresql.org/)
+[![PostgreSQL 15–19](https://img.shields.io/badge/PostgreSQL-15%E2%80%9319-336791.svg)](https://www.postgresql.org/)
 
 **SIMD-accelerated multi-vector late-interaction (MaxSim), 1-bit Hamming filtering, weighted spherical noise-floor scoring, free `argmax` evidence localization, and stateless MUVERA FDE encoding for PostgreSQL.**
 
@@ -14,7 +14,8 @@
 
 - **`12.2×` smaller storage & `46×` faster index build** than `pgvector`'s official flattened-token ColBERT HNSW recipe on **BEIR SciFact** (`5,183` abstracts, `1.09M` ColBERTv2 tokens): **`168.4 MB` / `1.25s`** vs. **`2,046.8 MB` / `57.8s`**, while achieving **higher nDCG@10** (`0.6478`–`0.6559` vs. `0.6465`) and **`2.7×` lower latency** (`87.2 ms` vs. `236.9 ms`).
 - **Virtually lossless `int8` quantization:** Fixed-scale `int8 (1/127)` loses only **`−0.0002` nDCG@10** (`0.6589` vs. `0.6591` exact `fp32`), with **zero Recall@10 drop** (`0.7756`) and **`98.2%`** exact top-10 retention.
-- **`5.1×`–`7.5×` pure SIMD speedup** (4-way AVX2/FMA register tiling + hardware `POPCNT` vs. portable `-O3` C) — up to **`49.6×` faster** than `pgvector` PL/pgSQL `UNNEST` MaxSim and **`3.3×` smaller** than `vector(d)[]`.
+- **`5.1×`–`7.5×` pure SIMD speedup** (AVX2/FMA register tiling + hardware `POPCNT` vs. portable `-O3` C) — up to **`49.6×` faster** than `pgvector` PL/pgSQL `UNNEST` MaxSim and **`3.3×` smaller** than `vector(d)[]`.
+- **One portable binary, lossless dumps:** AVX2+FMA / `POPCNT` (x86-64) and NEON (ARM64) kernels are selected at runtime (`SELECT pg_maxsim_simd()`), so the same build runs on any CPU, and `multivec` text output is exact, so `pg_dump`/`COPY`/logical replication round-trip bit-for-bit.
 - **Sub-linear scaling to 6.4M stored vectors (`50,000` docs × `K=128 × d=64`):** `500 → 100` 3-stage funnel grows from **`13.25 ms` (1K docs) → `20.87 ms` (50K docs)** (+7.6 ms across a 50× scale-up), verified with `pgvector 0.8` `hnsw.iterative_scan`.
 - **Stateless MUVERA FDE (`muvera_encode_doc`/`query`):** Boosts Stage-1 HNSW gold recall on BEIR SciFact by **`+12.8 pts` @20** (`59.7%` vs. `46.9%`) and **`+12.1 pts` @100** (`76.4%` vs. `64.3%`) over mean-vector pooling.
 - **Free `argmax` evidence localization (`maxsim_localize()`):** Returns winning centroid indices, per-token similarities, and noise-floor heat straight from SQL — pinpointing exact supporting sentences, product fields, page regions, or video spans with zero extra compute.
@@ -25,9 +26,9 @@
 
 **`pg_maxsim` is a companion to `pgvector`, not a replacement.**
 
-`pgvector` intentionally scopes itself to single-vector ANN indexing (`pgvector/pgvector#640`, `#970`). Users running late-interaction models (ColBERT, ColPali, OmniEVIE) in plain `pgvector` face two painful workarounds:
-1. **`vector(d)[]` + PL/pgSQL `UNNEST` (`examples/colbert/exact.py`):** Stores an unindexed array of float32 vectors (`~3.3×` storage bloat from per-element varlena headers) and cross-joins `UNNEST(query) × UNNEST(doc)` in SQL (**`5,108 ms`** on 5,183 SciFact abstracts).
-2. **Flattened token table + HNSW (`examples/colbert/approximate.py`, ColBERT §3.6):** Expands each document into 100–500 rows (`1.09M` rows for just 5,183 SciFact abstracts → **`2.05 GB`** disk/RAM, **`57.8s`** HNSW build, 32 HNSW probes per query).
+`pgvector` intentionally scopes itself to single-vector ANN indexing ([pgvector/pgvector#640](https://github.com/pgvector/pgvector/issues/640), [#970](https://github.com/pgvector/pgvector/issues/970)). Users running late-interaction models (ColBERT, ColPali, OmniEVIE) in plain `pgvector` face two painful workarounds:
+1. **`vector(d)[]` + PL/pgSQL `UNNEST` ([`pgvector-python` `examples/colbert/exact.py`](https://github.com/pgvector/pgvector-python/blob/master/examples/colbert/exact.py)):** Stores an unindexed array of float32 vectors (`~3.3×` storage bloat from per-element varlena headers) and cross-joins `UNNEST(query) × UNNEST(doc)` in SQL (**`5,108 ms`** on 5,183 SciFact abstracts).
+2. **Flattened token table + HNSW ([`examples/colbert/approximate.py`](https://github.com/pgvector/pgvector-python/blob/master/examples/colbert/approximate.py), ColBERT §3.6):** Expands each document into 100–500 rows (`1.09M` rows for just 5,183 SciFact abstracts → **`2.05 GB`** disk/RAM, **`57.8s`** HNSW build, 32 HNSW probes per query).
 
 | Extension / Approach | Language | Storage (`K=128, d=64`) | Stage-1 Index | Weighted + Noise Floor | `argmax` Localize | MUVERA FDE |
 |---|---|---|---|---|---|---|
@@ -41,13 +42,13 @@
 
 ## Experimental Evaluation
 
-All benchmarks below were executed on live **PostgreSQL 17.2 + `pgvector` 0.8.0** (`Intel Xeon @ 2.20GHz`, AVX2/FMA/POPCNT, `shared_buffers=2GB`, `work_mem=128MB`, `maintenance_work_mem=2GB`). Raw JSON outputs and reproducible scripts live in [`benchmarks/`](benchmarks/).
+All benchmarks below were executed on live **PostgreSQL 17.2 + `pgvector` 0.8.0** (`Intel Xeon @ 2.20GHz`, AVX2/FMA/POPCNT, `shared_buffers=2GB`, `work_mem=128MB`, `maintenance_work_mem=2GB`). Raw JSON outputs and reproducible scripts live in [`benchmarks/`](benchmarks/). These numbers were measured with v0.1.0; v0.2.0's register-blocked kernels and per-query caching are faster on the same workloads (see [`CHANGELOG.md`](CHANGELOG.md)).
 
 ### 1. Real IR Benchmark: BEIR SciFact (`5,183` Abstracts · `1.09M` Tokens · `300` Queries)
 
 Evaluated on [`mteb/scifact`](https://huggingface.co/datasets/mteb/scifact) using **`colbert-ir/colbertv2.0`** (`110M`, `d=128`, avg `211.2` non-punctuation tokens/doc, `L_q=32` with `[MASK]` expansion; exact `fp32` upper bound = **`0.6591` nDCG@10**).
 
-![BEIR SciFact Accuracy vs Latency Pareto Curve](benchmarks/results/fig1_scifact_pareto.png)
+![BEIR SciFact Accuracy vs Latency Pareto Curve](https://raw.githubusercontent.com/arminkhayyer/pg_maxsim/main/benchmarks/results/fig1_scifact_pareto.png)
 
 #### End-to-End Architecture Comparison (ColBERTv2 on BEIR SciFact)
 
@@ -75,7 +76,7 @@ Evaluated on [`mteb/scifact`](https://huggingface.co/datasets/mteb/scifact) usin
 
 #### Stage-1 Recall Ablation: MUVERA FDE vs. Mean Vector & Storage Footprint
 
-![Stage-1 MUVERA Recall Ablation and Storage Footprint](benchmarks/results/fig2_muvera_stage1_recall.png)
+![Stage-1 MUVERA Recall Ablation and Storage Footprint](https://raw.githubusercontent.com/arminkhayyer/pg_maxsim/main/benchmarks/results/fig2_muvera_stage1_recall.png)
 
 | Stage-1 Representation (`pgvector` HNSW) | Recall@20 | Recall@50 | Recall@100 | Recall@200 | Recall@500 | Recall@1000 | Recall@2000 |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -95,7 +96,7 @@ Running `maxsim_localize()` directly inside PostgreSQL on SciFact Claim `#100` r
 
 ### 2. Controlled SIMD Speedup & Sub-Linear Scaling to `6.4M` Vectors (`50,000` Docs)
 
-![Controlled SIMD Speedup and 1K to 50K Scaling](benchmarks/results/fig3_simd_and_scaling.png)
+![Controlled SIMD Speedup and 1K to 50K Scaling](https://raw.githubusercontent.com/arminkhayyer/pg_maxsim/main/benchmarks/results/fig3_simd_and_scaling.png)
 
 #### Controlled SIMD Microbenchmark (`500` Docs, Identical Queries & Data)
 
@@ -140,17 +141,19 @@ Unlike `vector(D)[]` — which stores an array header, null bitmap, and an 8-byt
 Total payload for K=128, D=64: 16 + 1,024 + 8,192 = 9,232 bytes
 ```
 
-- **`STORAGE = external`:** Quantized embeddings and sign bitmaps are high-entropy and incompressible; `external` stores them out-of-line in TOAST without burning CPU on futile LZ4/pglz compression on every scan.
+- **`STORAGE = external`:** Quantized embeddings and sign bitmaps are high-entropy and incompressible; `external` stores them out-of-line in TOAST without burning CPU on futile LZ4/pglz compression on every scan. Because the sign bitmaps precede the codes, Stage-2 Hamming and the shape accessors read only the first TOAST chunk(s) of a document instead of the whole value.
+- **Exact text form:** `multivec` prints its int8 codes and scale (`[[127,0,-5],[3,90,-64]]/127`) and parses that form back bit-for-bit; plain float literals (`'[[0.1,-0.2],[0.3,0.4]]'`) are L2-normalized and quantized at scale 127.
 - **Fixed global scale (`1/127`):** Unit-normalized vectors lie in `[-1, 1]`, requiring zero per-vector scale metadata (`< 0.004` max per-coordinate error, `−0.0002` nDCG@10 on BEIR SciFact).
 
 ### 2. SIMD & Hardware `POPCNT` Kernels (`src/simd_kernels.c`)
 
-- **Stage 2 — 1-Bit Hamming (`maxsim_hamming` / `<~>`):** Packs 64 sign bits per `uint64` word (`1 XOR + 1 hardware POPCNT`, 4-way unrolled for `d ≤ 64`; 2-word fast path for `64 < d ≤ 128`).
-- **Stage 3 — 4-Way AVX2 FMA Register Tiling (`maxsim_score` / `maxsim_localize`):** `dot4_f32_i8_avx2()` and `dot4_i8_i8_avx2()` load each query chunk into an AVX2 `YMM` register once and score **4 document centroids simultaneously** across 4 independent accumulator chains, cutting L1 load traffic 4× and delivering **5.1×–7.5× speedup** over `-O3` scalar C (with ARM NEON and portable fallbacks).
+- **Runtime dispatch:** x86-64 kernels are compiled with function-level `target("avx2,fma,popcnt")` attributes and selected once per backend from CPUID; AArch64 uses NEON; everything else (or `-DPG_MAXSIM_NO_SIMD`) uses portable kernels. `SELECT pg_maxsim_simd()` reports the active set.
+- **Stage 2 — 1-Bit Hamming (`maxsim_hamming` / `<~>`):** Packs 64 sign bits per `uint64` word (`1 XOR + 1 hardware POPCNT`), 4-way unrolled with a branchless min tree for `d ≤ 64` and `64 < d ≤ 128`.
+- **Stage 3 — Register-Blocked Tiles (`maxsim_int8`, `maxsim_score`, `maxsim_localize`):** each tile of 4 document centroids is widened from int8 once into an L1-resident buffer and scored against 2 query rows at a time (8 independent AVX2 FMA / `madd` accumulator chains), so the inner loop is pure loads and FMAs. The normalized query is cached per statement (`fn_extra`), not rebuilt for every document row.
 
 ### 3. Stateless Asymmetric MUVERA FDE (`src/muvera.c`)
 
-Implements **MUVERA** (Dhulipala et al., *arXiv:2405.19504*) statelessly via a deterministic `SplitMix64` PRNG (`seed` → identical Gaussian SimHash hyperplanes + Rademacher `±1` JL projection matrices) cached per query/statement in `fcinfo->flinfo->fn_extra` for fast bulk `UPDATE`s. Documents average vectors per bucket + fill empty partitions from nearest SimHash codes; queries sum per bucket.
+Implements **MUVERA** (Dhulipala et al., *arXiv:2405.19504*) statelessly via a deterministic `SplitMix64` PRNG (`seed` → identical Gaussian SimHash hyperplanes + Rademacher `±1` JL projection matrices) cached per query/statement in `fcinfo->flinfo->fn_extra` for fast bulk `UPDATE`s. Documents average vectors per bucket + fill empty partitions from nearest SimHash codes; queries sum per bucket. SimHash projections use exact arithmetic, so an FDE does not depend on which SIMD kernels are in use.
 
 ---
 
@@ -158,23 +161,25 @@ Implements **MUVERA** (Dhulipala et al., *arXiv:2405.19504*) statelessly via a d
 
 ### Build & Install (PGXS)
 
+Requires PostgreSQL 15–19 (with server headers) on x86-64 or ARM64; `pgvector` 0.8+ is recommended for Stage 1.
+
 ```bash
 git clone https://github.com/arminkhayyer/pg_maxsim.git
 cd pg_maxsim
-make -j && sudo make install
+make -j && sudo make install            # set PG_CONFIG=/path/to/pg_config to pick a server
+make installcheck                       # optional: regression tests against the running server
 ```
 
-For portable builds across older x86_64 CPUs without AVX2:
+The default build is portable: SIMD kernels are chosen at runtime, so packages built on one machine run safely on any CPU of the same architecture. Or install from [PGXN](https://pgxn.org/dist/pg_maxsim/) with `pgxn install pg_maxsim`, or build the all-in-one Docker image (PostgreSQL + `pgvector` + `pg_maxsim`):
 
 ```bash
-make OPTFLAGS="-O3" -j && sudo make install
+docker build -t pg_maxsim .                                   # PostgreSQL 17
+docker build --build-arg PG_MAJOR=18 -t pg_maxsim:pg18 .      # any of 15–19
 ```
 
-Or build the all-in-one Docker image (`PostgreSQL 17 + pgvector + pg_maxsim`):
+#### Upgrading from 0.1.0
 
-```bash
-docker build -t pg-maxsim:pg17 .
-```
+Install the new version, reconnect (backends keep the previously loaded library), then run `ALTER EXTENSION pg_maxsim UPDATE;` in each database. Stored `multivec` data is unchanged. Until a database is updated, its functions keep their 0.1.0 signatures and defaults; the exact text format, validation, and faster kernels apply as soon as the new library is loaded. Four functions change signature (see [`CHANGELOG.md`](CHANGELOG.md)), so drop and recreate any views or expression indexes that call them.
 
 ### Schema & Three-Stage Query with Free `argmax` Localization
 
@@ -229,9 +234,9 @@ FROM s2,
          s2.mvec,
          $q_flat_f32::float4[],
          $q_weights::float4[],   -- optional QueryGate weights (NULL = uniform 1.0)
-         0.38,                   -- spherical noise floor theta
-         2.5,                    -- excess slope multiplier beta
-         true                    -- length-normalize by sum(weights)
+         0.38,                   -- spherical noise floor theta  (OmniEVIE settings; omit the last
+         2.5,                    -- excess slope multiplier beta  three arguments for classic
+         true                    -- length-normalize by sum(weights)  ColBERT/ColPali MaxSim)
      ) AS loc
 ORDER BY loc.score DESC
 LIMIT 10;
@@ -258,10 +263,12 @@ s1 AS (
 s2 AS (
     SELECT s1.id, s1.mvec FROM s1, q_mv ORDER BY s1.mvec <~> q_mv.q LIMIT 150
 )
-SELECT s2.id, (maxsim_localize(s2.mvec, $q_flat_f32::float4[])).*
-FROM s2
-ORDER BY score DESC LIMIT 10;
+SELECT s2.id, loc.*
+FROM s2, LATERAL maxsim_localize(s2.mvec, $q_flat_f32::float4[]) AS loc
+ORDER BY loc.score DESC LIMIT 10;
 ```
+
+Call `maxsim_localize` in `FROM ... LATERAL` (as above) rather than as `(maxsim_localize(...)).*` in the select list, which PostgreSQL expands into one call per output column.
 
 ---
 
@@ -269,25 +276,26 @@ ORDER BY score DESC LIMIT 10;
 
 | Function / Operator | Signature | Description |
 |---|---|---|
-| `multivec` | Packed varlena type | 16 B header + `uint64` sign bitmaps + fixed-scale `int8` centroids (`1/127`). Supports `'[[...]]'::multivec` and binary send/recv. |
-| `multivec_from_int8` | `(dim int4, raw_codes bytea, scale float4 DEFAULT 127.0) -> multivec` | Lossless constructor from raw `int8` `[K, dim]` bytes. |
-| `multivec_from_flat` | `(dim int4, vals float4[]) -> multivec` | L2-normalizes, quantizes to `int8`, and packs 1-bit signs from flat `float4[]`. |
+| `multivec` | Packed varlena type | 16 B header + `uint64` sign bitmaps + fixed-scale `int8` centroids (`1/127`). Text input `'[[0.1,...],[...]]'` (normalized + quantized) or the exact output form `'[[12,-5,...],[...]]/127'`; binary send/recv. |
+| `multivec_from_int8` | `(dim int4, raw_codes bytea, scale float8 DEFAULT 127.0) -> multivec` | Lossless constructor from raw `int8` `[K, dim]` bytes. |
+| `multivec_from_flat` | `(dim int4, vals float4[]) -> multivec` | L2-normalizes, quantizes to `int8`, and packs 1-bit signs from a flat `[K*dim]` or 2-D `[K][dim]` `float4[]`. |
 | `multivec_k`, `multivec_dim`, `multivec_bytes` | `(multivec) -> int4` | Returns vector count `K`, dimension `D`, and exact varlena byte size. |
 | `multivec_mean` | `(multivec) -> float4[]` | L2-normalized mean centroid (cast to `::vector(D)` for `pgvector` HNSW). |
 | `maxsim_hamming` / `<~>` | `(doc multivec, query multivec) -> float4` | Stage-2 symmetric 1-bit Hamming MaxSim (`<~>` returns negative distance for `ORDER BY ASC`). |
 | `maxsim_int8` / `<#>` | `(doc multivec, query multivec) -> float4` | AVX2/NEON `int8 × int8` MaxSim (`<#>` returns negative distance). |
-| `maxsim_score` | `(doc multivec, query_flat float4[], weights float4[] DEFAULT NULL, noise_theta float4 DEFAULT 0.0, noise_beta float4 DEFAULT 0.0, length_norm bool DEFAULT false) -> float4` | Stage-3 `float32 × int8` MaxSim with optional saliency weights, spherical noise floor, and length normalization. |
-| `maxsim_localize` | `(doc multivec, query_flat float4[] \| multivec, weights, noise_theta=0.38, noise_beta=2.5, length_norm=true) -> maxsim_localization` | Returns `(score, matched_centroids int4[], token_sims float4[], token_contribs float4[])`. |
-| `muvera_encode_doc` / `muvera_encode_query` | `(multivec, k_sim=2, r_reps=16, d_proj=16, seed=42) -> float4[]` | Stateless asymmetric MUVERA FDE (`fn_extra`-cached projections). |
+| `maxsim_score` | `(doc multivec, query_flat float4[], weights float4[] DEFAULT NULL, noise_theta float8 DEFAULT 0.0, noise_beta float8 DEFAULT 0.0, length_norm bool DEFAULT false) -> float4` | Stage-3 `float32 × int8` MaxSim with optional saliency weights, spherical noise floor, and length normalization. The query may be flat `[Lq*dim]` or 2-D `[Lq][dim]`. Defaults give classic ColBERT/ColPali MaxSim; OmniEVIE uses `noise_theta => 0.38, noise_beta => 2.5, length_norm => true`. |
+| `maxsim_localize` | `(doc multivec, query_flat float4[] \| multivec, weights, noise_theta, noise_beta, length_norm) -> maxsim_localization` | Same scoring and defaults as `maxsim_score`, plus per-token evidence: `(score, matched_centroids int4[], token_sims float4[], token_contribs float4[])`. |
+| `muvera_encode_doc` / `muvera_encode_query` | `(multivec, k_sim=2, r_reps=16, d_proj=16, seed=42) -> float4[]` | Stateless asymmetric MUVERA FDE (`fn_extra`-cached projections), `r_reps · 2^k_sim · d_proj` dims. |
+| `pg_maxsim_simd` | `() -> text` | Kernel set selected for this server's CPU: `avx2`, `popcnt`, `neon`, or `scalar`. |
 
 ---
 
 ## Reproducing the Benchmarks
 
 ```bash
-# 1. Run SQL regression + Python parity tests
-psql -d bench_db -v ON_ERROR_STOP=1 -f tests/sql/pg_maxsim.sql
-PG_DSN="dbname=bench_db" python3 tests/test_pg_maxsim.py
+# 1. Regression, upgrade, and Python parity tests (the Python suite creates and drops its own database)
+make installcheck
+PG_DSN="dbname=postgres" python3 tests/test_pg_maxsim.py
 
 # 2. Reproduce full BEIR SciFact evaluation (downloads mteb/scifact & colbertv2.0)
 PG_DSN="dbname=bench_db" python3 benchmarks/bench_beir_scifact.py
@@ -303,25 +311,32 @@ python3 benchmarks/generate_charts.py
 
 ```text
 pg_maxsim/
-├── .github/workflows/
-│   ├── ci.yml                     # GitHub Actions matrix (PostgreSQL 15/16/17/18 + Docker)
-│   └── release-pgxn.yml           # Auto-bundle & publish to PGXN + GitHub Releases on v* tags
-├── Makefile                       # PGXS build with automatic AVX2/FMA/POPCNT or ARM NEON
-├── Dockerfile                     # PostgreSQL 17 + pgvector + pg_maxsim image
+├── .github/
+│   ├── workflows/ci.yml           # PostgreSQL 15–19 (x86-64 + ARM64, SIMD + portable) + Docker smoke test
+│   ├── workflows/release-pgxn.yml # Bundle & publish to PGXN + GitHub Releases on v* tags
+│   └── dependabot.yml             # Weekly GitHub Actions updates
+├── Makefile                       # PGXS build (portable; SIMD is dispatched at runtime)
+├── Dockerfile                     # Multi-stage PostgreSQL + pgvector + pg_maxsim image (PG_MAJOR build arg)
 ├── META.json                      # PGXN package manifest
-├── LICENSE                        # Apache-2.0
+├── LICENSE, NOTICE                # Apache-2.0
+├── CHANGELOG.md                   # Release notes and upgrade notes
 ├── CONTRIBUTING.md                # Contributor & local testing guide
-├── pg_maxsim.control              # Extension metadata (v0.1.0)
-├── sql/pg_maxsim--0.1.0.sql       # Types, functions, composite record, operators
+├── SECURITY.md                    # How to report vulnerabilities
+├── pg_maxsim.control              # Extension metadata (default_version 0.2.0)
+├── sql/
+│   ├── pg_maxsim--0.2.0.sql       # Types, functions, composite record, operators
+│   └── pg_maxsim--0.1.0--0.2.0.sql  # Upgrade script
 ├── src/
 │   ├── pg_maxsim.h                # Packed 16-byte varlena header + payload layout
-│   ├── multivec.c                 # Text/binary I/O, lossless int8/float constructors, mean
-│   ├── simd_kernels.c             # 4-way AVX2 FMA, NEON & POPCNT Hamming/int8/f32xint8 kernels
+│   ├── multivec.c                 # Text/binary I/O, lossless int8/float constructors, mean, TOAST-prefix reads
+│   ├── simd_kernels.c             # Runtime-dispatched AVX2/FMA, NEON, POPCNT & portable kernels
 │   ├── maxsim.c                   # SQL scoring, operators & maxsim_localize()
 │   └── muvera.c                   # Stateless fn_extra-cached MUVERA FDE doc/query encoder
 ├── python/pg_maxsim_client.py     # NumPy packing, 3-stage/MUVERA SQL builders, heat aggregation
 ├── tests/
-│   ├── sql/pg_maxsim.sql          # SQL regression tests
+│   ├── sql/pg_maxsim.sql          # pg_regress suite (make installcheck)
+│   ├── expected/pg_maxsim.out     # Expected regression output
+│   ├── upgrade_test.sh            # 0.1.0 -> current upgrade test
 │   └── test_pg_maxsim.py          # Live Postgres + pgvector parity & HNSW integration suite
 └── benchmarks/
     ├── bench_beir_scifact.py      # Full BEIR SciFact IR + quantization + MUVERA + flattened HNSW
@@ -332,4 +347,4 @@ pg_maxsim/
 
 ## License
 
-Licensed under the [Apache License 2.0](LICENSE).
+Licensed under the [Apache License 2.0](LICENSE); see [`NOTICE`](NOTICE).

@@ -1,0 +1,403 @@
+{
+  "dataset": "BEIR SciFact (mteb/scifact)",
+  "n_docs": 5183,
+  "n_queries": 300,
+  "total_doc_tokens": 1094595,
+  "avg_doc_tokens": 211.2,
+  "models": {
+    "multi_vector": "colbert-ir/colbertv2.0 (110M, d=128)",
+    "single_vector": "BAAI/bge-base-en-v1.5 (110M, d=768)"
+  },
+  "environment": {
+    "cpu": "x86_64",
+    "python": "3.10.14",
+    "postgres": "PostgreSQL 17.2 on x86_64-pc-linux-gnu, compiled by gcc (Debian 10.2.1-6) 10.2.1 20210110, 64-bit"
+  },
+  "exact_fp32_reference": {
+    "ndcg@10": 0.6591,
+    "mrr@10": 0.6278,
+    "recall@10": 0.7756
+  },
+  "methods": {
+    "pgvector_dense_bge": {
+      "ndcg@10": 0.7421,
+      "mrr@10": 0.7069,
+      "recall@10": 0.8709,
+      "p50_ms": 22.27,
+      "p95_ms": 23.04,
+      "p99_ms": 24.43,
+      "mean_ms": 22.27,
+      "size_mb": 41.1,
+      "index_build_s": 1.47
+    },
+    "pgvector_unnest_exact": {
+      "ndcg@10": 0.6591,
+      "mrr@10": 0.6278,
+      "recall@10": 0.7756,
+      "p50_ms": 5107.53,
+      "p95_ms": 5234.03,
+      "p99_ms": 5234.03,
+      "mean_ms": 5107.4,
+      "size_mb": 566.6,
+      "note": "Exact fp32 quality; latency measured on 15 queries (5,183 docs)"
+    },
+    "pgvector_flattened_hnsw": {
+      "ndcg@10": 0.6465,
+      "mrr@10": 0.6172,
+      "recall@10": 0.7572,
+      "p50_ms": 236.92,
+      "p95_ms": 315.48,
+      "p99_ms": 331.64,
+      "mean_ms": 229.95,
+      "latency_with_maxsim_rerank": {
+        "p50_ms": 75.08,
+        "p95_ms": 88.41,
+        "p99_ms": 95.66,
+        "mean_ms": 73.47
+      },
+      "avg_candidates": 199.4,
+      "flat_table_rows": 1094595,
+      "flat_table_size_mb": 1480.2,
+      "total_size_mb": 2046.8,
+      "index_build_s": 57.79
+    }
+  },
+  "quantization_ablation": {
+    "pg_maxsim_exact_f32_i8": {
+      "ndcg@10": 0.6589,
+      "mrr@10": 0.6277,
+      "recall@10": 0.7756,
+      "p50_ms": 560.74,
+      "p95_ms": 579.78,
+      "p99_ms": 590.16,
+      "mean_ms": 562.28,
+      "top10_retention_vs_fp32": 0.9823
+    },
+    "pg_maxsim_exact_i8_i8": {
+      "ndcg@10": 0.6589,
+      "mrr@10": 0.6277,
+      "recall@10": 0.7756,
+      "p50_ms": 298.16,
+      "p95_ms": 310.74,
+      "p99_ms": 322.41,
+      "mean_ms": 299.13,
+      "top10_retention_vs_fp32": 0.9823
+    },
+    "pg_maxsim_exact_1bit": {
+      "ndcg@10": 0.647,
+      "mrr@10": 0.6158,
+      "recall@10": 0.7721,
+      "p50_ms": 100.86,
+      "p95_ms": 103.12,
+      "p99_ms": 105.34,
+      "mean_ms": 100.91,
+      "top10_retention_vs_fp32": 0.6967
+    }
+  },
+  "stage1_recall_ablation": {
+    "mean_128d": {
+      "20": {
+        "gold_recall": 0.4691,
+        "fp32_top10_retention": 0.436
+      },
+      "50": {
+        "gold_recall": 0.5667,
+        "fp32_top10_retention": 0.6027
+      },
+      "100": {
+        "gold_recall": 0.6433,
+        "fp32_top10_retention": 0.7253
+      },
+      "200": {
+        "gold_recall": 0.7276,
+        "fp32_top10_retention": 0.826
+      },
+      "500": {
+        "gold_recall": 0.8256,
+        "fp32_top10_retention": 0.9307
+      },
+      "1000": {
+        "gold_recall": 0.905,
+        "fp32_top10_retention": 0.9763
+      },
+      "2000": {
+        "gold_recall": 0.955,
+        "fp32_top10_retention": 0.994
+      }
+    },
+    "muvera_1024d": {
+      "20": {
+        "gold_recall": 0.4964,
+        "fp32_top10_retention": 0.3793
+      },
+      "50": {
+        "gold_recall": 0.6084,
+        "fp32_top10_retention": 0.5407
+      },
+      "100": {
+        "gold_recall": 0.6851,
+        "fp32_top10_retention": 0.6703
+      },
+      "200": {
+        "gold_recall": 0.7518,
+        "fp32_top10_retention": 0.7857
+      },
+      "500": {
+        "gold_recall": 0.8472,
+        "fp32_top10_retention": 0.9017
+      },
+      "1000": {
+        "gold_recall": 0.915,
+        "fp32_top10_retention": 0.9627
+      },
+      "2000": {
+        "gold_recall": 0.9717,
+        "fp32_top10_retention": 0.9913
+      }
+    },
+    "muvera_2048d_halfvec": {
+      "20": {
+        "gold_recall": 0.5037,
+        "fp32_top10_retention": 0.4017
+      },
+      "50": {
+        "gold_recall": 0.6072,
+        "fp32_top10_retention": 0.5687
+      },
+      "100": {
+        "gold_recall": 0.6562,
+        "fp32_top10_retention": 0.6943
+      },
+      "200": {
+        "gold_recall": 0.7319,
+        "fp32_top10_retention": 0.803
+      },
+      "500": {
+        "gold_recall": 0.831,
+        "fp32_top10_retention": 0.9133
+      },
+      "1000": {
+        "gold_recall": 0.886,
+        "fp32_top10_retention": 0.97
+      },
+      "2000": {
+        "gold_recall": 0.95,
+        "fp32_top10_retention": 0.9947
+      }
+    },
+    "muvera_3840d_halfvec": {
+      "20": {
+        "gold_recall": 0.5969,
+        "fp32_top10_retention": 0.4397
+      },
+      "50": {
+        "gold_recall": 0.6859,
+        "fp32_top10_retention": 0.597
+      },
+      "100": {
+        "gold_recall": 0.7642,
+        "fp32_top10_retention": 0.7197
+      },
+      "200": {
+        "gold_recall": 0.8242,
+        "fp32_top10_retention": 0.8247
+      },
+      "500": {
+        "gold_recall": 0.8917,
+        "fp32_top10_retention": 0.9273
+      },
+      "1000": {
+        "gold_recall": 0.9367,
+        "fp32_top10_retention": 0.978
+      },
+      "2000": {
+        "gold_recall": 0.9633,
+        "fp32_top10_retention": 0.9963
+      }
+    }
+  },
+  "pareto_sweep": [
+    {
+      "stage1": "mean_128d",
+      "n1": 100,
+      "n2": 50,
+      "ndcg@10": 0.5452,
+      "mrr@10": 0.5311,
+      "recall@10": 0.6127,
+      "p50_ms": 24.09,
+      "p95_ms": 25.08,
+      "p99_ms": 25.71,
+      "mean_ms": 24.0,
+      "top10_retention_vs_fp32": 0.72,
+      "size_mb": 168.4,
+      "index_build_s": 1.25
+    },
+    {
+      "stage1": "mean_128d",
+      "n1": 250,
+      "n2": 100,
+      "ndcg@10": 0.5948,
+      "mrr@10": 0.5756,
+      "recall@10": 0.6749,
+      "p50_ms": 38.48,
+      "p95_ms": 40.37,
+      "p99_ms": 42.33,
+      "mean_ms": 38.34,
+      "top10_retention_vs_fp32": 0.8453,
+      "size_mb": 168.4,
+      "index_build_s": 1.25
+    },
+    {
+      "stage1": "mean_128d",
+      "n1": 500,
+      "n2": 150,
+      "ndcg@10": 0.6352,
+      "mrr@10": 0.6112,
+      "recall@10": 0.7272,
+      "p50_ms": 56.11,
+      "p95_ms": 58.3,
+      "p99_ms": 60.6,
+      "mean_ms": 55.86,
+      "top10_retention_vs_fp32": 0.919,
+      "size_mb": 168.4,
+      "index_build_s": 1.25
+    },
+    {
+      "stage1": "mean_128d",
+      "n1": 1000,
+      "n2": 250,
+      "ndcg@10": 0.6478,
+      "mrr@10": 0.6204,
+      "recall@10": 0.7539,
+      "p50_ms": 87.16,
+      "p95_ms": 90.2,
+      "p99_ms": 91.65,
+      "mean_ms": 86.6,
+      "top10_retention_vs_fp32": 0.961,
+      "size_mb": 168.4,
+      "index_build_s": 1.25
+    },
+    {
+      "stage1": "mean_128d",
+      "n1": 2000,
+      "n2": 400,
+      "ndcg@10": 0.6523,
+      "mrr@10": 0.6224,
+      "recall@10": 0.7656,
+      "p50_ms": 138.93,
+      "p95_ms": 143.41,
+      "p99_ms": 149.99,
+      "mean_ms": 138.25,
+      "top10_retention_vs_fp32": 0.9773,
+      "size_mb": 168.4,
+      "index_build_s": 1.25
+    },
+    {
+      "stage1": "muvera_2048d",
+      "n1": 100,
+      "n2": 50,
+      "ndcg@10": 0.5577,
+      "mrr@10": 0.5404,
+      "recall@10": 0.6299,
+      "p50_ms": 49.61,
+      "p95_ms": 51.35,
+      "p99_ms": 52.48,
+      "mean_ms": 49.63,
+      "top10_retention_vs_fp32": 0.6923,
+      "size_mb": 229.4,
+      "index_build_s": 10.65
+    },
+    {
+      "stage1": "muvera_2048d",
+      "n1": 250,
+      "n2": 100,
+      "ndcg@10": 0.6026,
+      "mrr@10": 0.5843,
+      "recall@10": 0.6816,
+      "p50_ms": 62.93,
+      "p95_ms": 64.68,
+      "p99_ms": 66.2,
+      "mean_ms": 62.82,
+      "top10_retention_vs_fp32": 0.8253,
+      "size_mb": 229.4,
+      "index_build_s": 10.65
+    },
+    {
+      "stage1": "muvera_2048d",
+      "n1": 500,
+      "n2": 150,
+      "ndcg@10": 0.6379,
+      "mrr@10": 0.6134,
+      "recall@10": 0.7339,
+      "p50_ms": 79.45,
+      "p95_ms": 82.72,
+      "p99_ms": 85.21,
+      "mean_ms": 79.19,
+      "top10_retention_vs_fp32": 0.9057,
+      "size_mb": 229.4,
+      "index_build_s": 10.65
+    },
+    {
+      "stage1": "muvera_2048d",
+      "n1": 1000,
+      "n2": 250,
+      "ndcg@10": 0.6503,
+      "mrr@10": 0.6217,
+      "recall@10": 0.7589,
+      "p50_ms": 110.41,
+      "p95_ms": 114.29,
+      "p99_ms": 117.7,
+      "mean_ms": 110.16,
+      "top10_retention_vs_fp32": 0.956,
+      "size_mb": 229.4,
+      "index_build_s": 10.65
+    },
+    {
+      "stage1": "muvera_2048d",
+      "n1": 2000,
+      "n2": 400,
+      "ndcg@10": 0.6559,
+      "mrr@10": 0.6249,
+      "recall@10": 0.7722,
+      "p50_ms": 162.16,
+      "p95_ms": 166.71,
+      "p99_ms": 172.09,
+      "mean_ms": 161.6,
+      "top10_retention_vs_fp32": 0.978,
+      "size_mb": 229.4,
+      "index_build_s": 10.65
+    }
+  ],
+  "localization_examples": [
+    {
+      "query_id": "100",
+      "claim": "All hematopoietic stem cells segregate their chromosomes randomly.",
+      "retrieved_doc_id": "4381486",
+      "title": "Haematopoietic stem cells do not asymmetrically segregate chromosomes or retain BrdU.",
+      "num_sentences": 11,
+      "top_evidence_sentence_idx": 1,
+      "top_evidence_sentence": "Stem cells are proposed to segregate chromosomes asymmetrically during self-renewing divisions so that older (\u2018immortal\u2019) DNA strands are retained in daughter stem cells whereas newly synthesized strands segregate to differentiating cells.",
+      "heat": 2.281
+    },
+    {
+      "query_id": "1012",
+      "claim": "Radioiodine treatment of non-toxic multinodular goitre reduces thyroid volume.",
+      "retrieved_doc_id": "9745001",
+      "title": "Radioiodine treatment of multinodular non-toxic goitre..",
+      "num_sentences": 18,
+      "top_evidence_sentence_idx": 1,
+      "top_evidence_sentence": "OBJECTIVE To investigate the long term effect of radioactive iodine on thyroid function and size in patients with non-toxic multinodular goitre.",
+      "heat": 1.752
+    },
+    {
+      "query_id": "1014",
+      "claim": "Rapamycin decreases the concentration of triacylglycerols in fruit flies.",
+      "retrieved_doc_id": "6277638",
+      "title": "Mechanisms of Life Span Extension by Rapamycin in the Fruit Fly Drosophila melanogaster.",
+      "num_sentences": 7,
+      "top_evidence_sentence_idx": 6,
+      "top_evidence_sentence": "Rapamycin could increase life span of weak insulin/Igf signaling (IIS) pathway mutants and of flies with life span maximized by dietary restriction, indicating additional mechanisms.",
+      "heat": 0.792
+    }
+  ]
+}

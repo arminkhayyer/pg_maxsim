@@ -2,10 +2,11 @@
 *.so
 *.bc
 *.a
-results/
+/results/
 regression.diffs
 regression.out
 tmp_check/
 log/
 __pycache__/
 *.pyc
+pg_maxsim-*.zip

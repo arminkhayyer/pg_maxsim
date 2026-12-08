@@ -27,23 +27,34 @@ jobs:
             sh -c 'git config --global --add safe.directory /work && pgxn-bundle'
           ls -lh pg_maxsim-*.zip
 
+      - name: Create GitHub Release with PGXN archive
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: "pg_maxsim-*.zip"
+
       - name: Publish to PGXN (when PGXN secrets are configured)
         env:
           PGXN_USERNAME: ${{ secrets.PGXN_USERNAME }}
           PGXN_PASSWORD: ${{ secrets.PGXN_PASSWORD }}
         run: |
           if [ -n "$PGXN_USERNAME" ] && [ -n "$PGXN_PASSWORD" ]; then
-            docker run --rm \
+            set +e
+            out=$(docker run --rm \
               -v "$PWD:/work" -w /work \
               -e PGXN_USERNAME -e PGXN_PASSWORD \
               pgxn/pgxn-tools:latest \
-              sh -c 'git config --global --add safe.directory /work && pgxn-release'
+              sh -c 'git config --global --add safe.directory /work && pgxn-release' 2>&1)
+            rc=$?
+            set -e
+            echo "$out"
+            if [ $rc -ne 0 ]; then
+              if echo "$out" | grep -qi "already exists"; then
+                echo "PGXN distribution already exists; continuing."
+              else
+                exit $rc
+              fi
+            fi
           else
             echo "PGXN_USERNAME/PGXN_PASSWORD secrets not set; skipping PGXN upload."
           fi
-
-      - name: Create GitHub Release with PGXN archive
-        uses: softprops/action-gh-release@v2
-        with:
-          generate_release_notes: true
-          files: "pg_maxsim-*.zip"
